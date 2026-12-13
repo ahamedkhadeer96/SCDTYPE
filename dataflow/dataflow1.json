@@ -1,0 +1,137 @@
+{
+	"name": "dataflow1",
+	"properties": {
+		"type": "MappingDataFlow",
+		"typeProperties": {
+			"sources": [
+				{
+					"dataset": {
+						"referenceName": "ds_input",
+						"type": "DatasetReference"
+					},
+					"name": "sourceinput"
+				},
+				{
+					"dataset": {
+						"referenceName": "ds_sql",
+						"type": "DatasetReference"
+					},
+					"name": "destinationsql"
+				}
+			],
+			"sinks": [
+				{
+					"dataset": {
+						"referenceName": "ds_sql",
+						"type": "DatasetReference"
+					},
+					"name": "InsertNewRowDestination"
+				},
+				{
+					"dataset": {
+						"referenceName": "ds_sql",
+						"type": "DatasetReference"
+					},
+					"name": "UpdateExistingRecordsDestination"
+				}
+			],
+			"transformations": [
+				{
+					"name": "sourcehashkey"
+				},
+				{
+					"name": "destinationhashkey"
+				},
+				{
+					"name": "NewRowNADestination"
+				},
+				{
+					"name": "UpdateFlagTrue"
+				},
+				{
+					"name": "SelectNewRow"
+				},
+				{
+					"name": "CheckSourceDataExistInDestination"
+				},
+				{
+					"name": "UpdateFlagFalse"
+				},
+				{
+					"name": "UpdateExitsingRow"
+				}
+			],
+			"scriptLines": [
+				"source(output(",
+				"          emp_id as integer,",
+				"          name as string,",
+				"          salary as integer,",
+				"          loc as string,",
+				"          IsActive as integer",
+				"     ),",
+				"     allowSchemaDrift: true,",
+				"     validateSchema: false,",
+				"     ignoreNoFilesFound: false,",
+				"     partitionBy('hash', 1)) ~> sourceinput",
+				"source(output(",
+				"          emp_id as integer,",
+				"          name as string,",
+				"          salary as integer,",
+				"          loc as string,",
+				"          IsActive as integer",
+				"     ),",
+				"     allowSchemaDrift: true,",
+				"     validateSchema: false,",
+				"     isolationLevel: 'READ_UNCOMMITTED',",
+				"     format: 'table') ~> destinationsql",
+				"sourceinput derive(hashkey = md5(emp_id,loc,salary)) ~> sourcehashkey",
+				"destinationsql derive(hashkey = md5(emp_id,loc,salary)) ~> destinationhashkey",
+				"sourcehashkey, destinationhashkey exists(sourcehashkey@hashkey == destinationhashkey@hashkey,",
+				"     negate:true,",
+				"     partitionBy('hash', 1),",
+				"     broadcast: 'auto')~> NewRowNADestination",
+				"NewRowNADestination derive(IsActive = 1) ~> UpdateFlagTrue",
+				"UpdateFlagTrue select(mapColumn(",
+				"          emp_id,",
+				"          name,",
+				"          salary,",
+				"          loc,",
+				"          IsActive",
+				"     ),",
+				"     partitionBy('hash', 1),",
+				"     skipDuplicateMapInputs: true,",
+				"     skipDuplicateMapOutputs: true) ~> SelectNewRow",
+				"destinationhashkey, sourcehashkey exists(destinationsql@emp_id == sourceinput@emp_id && destinationhashkey@hashkey != sourcehashkey@hashkey,",
+				"     negate:false,",
+				"     partitionBy('hash', 1),",
+				"     broadcast: 'auto')~> CheckSourceDataExistInDestination",
+				"CheckSourceDataExistInDestination derive(IsActive = 0) ~> UpdateFlagFalse",
+				"UpdateFlagFalse alterRow(updateIf(true())) ~> UpdateExitsingRow",
+				"SelectNewRow sink(allowSchemaDrift: true,",
+				"     validateSchema: false,",
+				"     deletable:false,",
+				"     insertable:true,",
+				"     updateable:false,",
+				"     upsertable:false,",
+				"     format: 'table',",
+				"     skipDuplicateMapInputs: true,",
+				"     skipDuplicateMapOutputs: true,",
+				"     saveOrder: 2,",
+				"     errorHandlingOption: 'stopOnFirstError',",
+				"     partitionBy('hash', 1)) ~> InsertNewRowDestination",
+				"UpdateExitsingRow sink(allowSchemaDrift: true,",
+				"     validateSchema: false,",
+				"     deletable:false,",
+				"     insertable:false,",
+				"     updateable:true,",
+				"     upsertable:false,",
+				"     keys:['emp_id'],",
+				"     format: 'table',",
+				"     skipDuplicateMapInputs: true,",
+				"     skipDuplicateMapOutputs: true,",
+				"     saveOrder: 1,",
+				"     errorHandlingOption: 'stopOnFirstError') ~> UpdateExistingRecordsDestination"
+			]
+		}
+	}
+}
